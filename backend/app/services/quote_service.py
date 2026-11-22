@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +34,7 @@ from contextlib import contextmanager, suppress
 from datetime import date, datetime, timedelta
 from datetime import time as dt_time
 from pathlib import Path
+from urllib.parse import urlencode, urlsplit
 
 import polars as pl
 
@@ -59,6 +61,29 @@ _FINAL_CONFIRM_SLACK_MS = 5_000
 # 由管道按官方日线值级校正 —— 避免定版重试与权威重建互相覆盖。
 _FINAL_BOUNDARY = {"morning_final": dt_time(11, 30), "close_final": dt_time(15, 0)}
 _FINAL_DEADLINE = {"morning_final": dt_time(12, 10), "close_final": dt_time(15, 30)}
+
+
+def _mobile_alert_url(base_url: str, ev: dict) -> str:
+    symbol = ev.get("symbol")
+    ts = ev.get("ts")
+    if not base_url or not isinstance(symbol, str) or not re.fullmatch(r"[A-Z0-9]+\.(SH|SZ|BJ)", symbol):
+        return ""
+    if not isinstance(ts, int) or ts <= 0:
+        return ""
+    try:
+        origin = urlsplit(base_url.strip())
+        trade_date = datetime.fromtimestamp(ts / 1000, CN_TZ).date()
+        if origin.scheme not in ("http", "https") or not origin.hostname or origin.username is not None:
+            return ""
+        if origin.query or origin.fragment or origin.path.rstrip("/"):
+            return ""
+    except (ValueError, OverflowError, OSError):
+        return ""
+    params = {"symbol": symbol, "date": trade_date.isoformat(), "signal": str(ts)}
+    if ev.get("rule_id"):
+        params["rule"] = str(ev["rule_id"])
+    query = urlencode(params)
+    return f"{origin.scheme}://{origin.netloc}/mobile?{query}"
 
 
 def _body_with_quote(body: str, ev: dict) -> str:
@@ -1921,6 +1946,7 @@ class QuoteService:
         """
         try:
             from app import secrets_store
+            from app.config import settings
             from app.services import email_adapter, preferences, webhook_adapter
 
             feishu_url = preferences.get_feishu_webhook_url()
@@ -1957,7 +1983,9 @@ class QuoteService:
                 # 应用内 alerts.jsonl 记录与 SSE 已在前面完成, 不依赖 webhook 成败,
                 # 失败由 webhook_adapter 记 WARNING(可见)。
                 if feishu_url and "feishu" in channels:
-                    _WEBHOOK_EXECUTOR.submit(webhook_adapter.send_feishu, feishu_url, title, body, feishu_secret)
+                    mobile_url = _mobile_alert_url(settings.mobile_public_base_url, ev)
+                    feishu_body = f"{body}\n手机工作台：{mobile_url}" if mobile_url else body
+                    _WEBHOOK_EXECUTOR.submit(webhook_adapter.send_feishu, feishu_url, title, feishu_body, feishu_secret)
                     enqueued += 1
                 if wecom_url and "wecom" in channels:
                     _WEBHOOK_EXECUTOR.submit(webhook_adapter.send_wecom, wecom_url, title, body)

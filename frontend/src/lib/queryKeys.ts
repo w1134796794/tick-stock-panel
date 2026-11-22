@@ -171,9 +171,11 @@ export const QK = {
   paperCompare:         ['paper', 'compare'] as const,
   paperAutoRules:       (acc: string) => ['paper', 'auto-rules', acc] as const,
   alerts:               (source?: string) => ['alerts', source ?? ''] as const,
+  mobileAlerts:         (limit: number) => ['alerts', 'mobile', limit] as const,
 
   // AI 大盘复盘
   reviewReports:        ['review-reports'] as const,
+  auctionBenchmark:     (date: string) => ['auction-benchmark', date] as const,
 
   // 概念涨幅轮动矩阵
   rpsRotation:          (days: number) => ['rps-rotation', days] as const,

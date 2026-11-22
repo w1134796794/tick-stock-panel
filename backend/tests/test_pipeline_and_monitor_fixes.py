@@ -112,6 +112,7 @@ def test_ladder_webhook_uses_chinese_title_without_brand(monkeypatch):
             calls.append((fn, args))
 
     monkeypatch.setattr(quote_service, "_WEBHOOK_EXECUTOR", CaptureExecutor())
+    monkeypatch.setattr("app.config.settings.mobile_public_base_url", "https://panel.example.com/")
     monkeypatch.setattr("app.services.preferences.get_feishu_webhook_url", lambda: "https://open.feishu.cn/open-apis/bot/v2/hook/test")
     monkeypatch.setattr("app.services.preferences.get_feishu_webhook_secret", lambda: "secret")
     monkeypatch.setattr("app.services.preferences.get_wecom_webhook_url", lambda: "wecom-key")
@@ -127,6 +128,7 @@ def test_ladder_webhook_uses_chinese_title_without_brand(monkeypatch):
         object.__new__(QuoteService),
         [{
             "rule_id": "r_ladder",
+            "ts": 1794873600000,
             "source": "ladder",
             "symbol": "600000.SH",
             "name": "浦发银行",
@@ -137,6 +139,11 @@ def test_ladder_webhook_uses_chinese_title_without_brand(monkeypatch):
 
     assert [args[1] for _, args in calls] == ["连板梯队", "连板梯队"]
     assert all("TickFlow" not in args[1] for _, args in calls)
+    assert (
+        "https://panel.example.com/mobile?symbol=600000.SH&date=2026-11-17&signal=1794873600000&rule=r_ladder"
+        in calls[0][1][2]
+    )
+    assert "手机工作台" not in calls[1][1][2]
 
 
 def test_ladder_dispatches_custom_webhook_and_email(monkeypatch):
