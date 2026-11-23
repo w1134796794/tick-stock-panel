@@ -1508,7 +1508,7 @@ class QuoteService:
                         if engine.has_rule_type("volume_delta"):
                             eval_df = self._inject_volume_delta(eval_df)
                         eval_df = self._inject_intraday_signals(eval_df, engine, "stock")
-                        if any(uses_first_board(rule) for rule in engine.rules.values()):
+                        if any(uses_first_board(rule) for rule in getattr(engine, "rules", {}).values()):
                             try:
                                 eval_df = self._first_board_monitor.inject(
                                     eval_df, daily_df, quote_extra, self._repo,
