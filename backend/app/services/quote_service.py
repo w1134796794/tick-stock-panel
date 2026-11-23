@@ -41,7 +41,9 @@ import polars as pl
 from app.market_time import CN_TZ, cn_now, cn_today
 from app.parquet import scan_daily_parquet
 from app.polars_guard import guarded_collect
+from app.services.first_board_monitor import FirstBoardMonitor
 from app.services.index_const import CORE_INDEX_SYMBOLS
+from app.strategy.first_board import uses_first_board
 from app.strategy.intraday_signals import IntradaySignalEvaluator
 from app.strategy.monitor import format_alert_quote
 
@@ -370,6 +372,7 @@ class QuoteService:
         # 而非 11:30); 跨交易日清空; cur < prev (数据源重置) 时丢弃该轮差值。
         self._prev_stock_volume: dict[str, tuple[float, float]] | None = None
         self._prev_volume_fetched_at: float | None = None   # epoch 毫秒
+        self._first_board_monitor = FirstBoardMonitor()
         self._prev_volume_date: date | None = None
         # 最近一轮的有效差值 (vol_delta[手], amt_delta[元]) - 仅连续竞价时段内、
         # prev 不早于本时段开盘时计算
@@ -1505,6 +1508,15 @@ class QuoteService:
                         if engine.has_rule_type("volume_delta"):
                             eval_df = self._inject_volume_delta(eval_df)
                         eval_df = self._inject_intraday_signals(eval_df, engine, "stock")
+                        if any(uses_first_board(rule) for rule in engine.rules.values()):
+                            try:
+                                eval_df = self._first_board_monitor.inject(
+                                    eval_df, daily_df, quote_extra, self._repo,
+                                    getattr(self._app_state, "minute_refresh", None),
+                                    getattr(self._app_state, "sector_monitor_service", None), cn_now(),
+                                )
+                            except Exception:  # noqa: BLE001
+                                logger.warning("首板前置评估失败，跳过本轮", exc_info=True)
                         rule_events = engine.evaluate(eval_df, asset_type="stock")
                         if engine.consume_strategy_result_updates():
                             self.notify_strategy_results_updated()

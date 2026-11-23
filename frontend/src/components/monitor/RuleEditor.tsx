@@ -410,6 +410,9 @@ export function RuleEditor({ rule, preset, simple, onClose, onSaved }: Props) {
   const pickerSignals = assetType === 'index'
     ? monitorBuiltinSignals.filter(o => !INDEX_HIDDEN_SIGNALS(o.key))
     : monitorBuiltinSignals
+  const firstBoardSignals = !simple && assetType === 'stock' && draft.type === 'signal'
+    ? options.data?.first_board_signals ?? []
+    : []
   // 分时穿越信号: 数据按标的清单订阅且有上限, 自选分组是动态集合 (静默超限风险) → 禁用
   const intradayDisabledSignals =
     intradaySupport?.available === false || isGroupScope ? MONITOR_INTRADAY_SIGNAL_OPTIONS : []
@@ -1275,7 +1278,7 @@ export function RuleEditor({ rule, preset, simple, onClose, onSaved }: Props) {
             </div>
           </div>
 
-          {selectedSignals.length > 0 || (options.data?.builtin_signals ?? []).length > 0 ? (
+          {selectedSignals.length > 0 || pickerSignals.length > 0 || firstBoardSignals.length > 0 ? (
             <div>
               <div className="mb-1.5 text-[10px] text-muted/70">信号条件 (点选)</div>
               <SignalPicker
@@ -1283,7 +1286,7 @@ export function RuleEditor({ rule, preset, simple, onClose, onSaved }: Props) {
                 onChange={onSignalPickerChange}
                 kind="entry"
                 options={{
-                  builtinSignals: pickerSignals,
+                  builtinSignals: [...pickerSignals, ...firstBoardSignals],
                   disabledSignals: intradayDisabledSignals,
                   disabledSignalHint: intradayDisabledHint,
                   filterCustomByKind: false,

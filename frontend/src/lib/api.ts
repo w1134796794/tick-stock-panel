@@ -1395,6 +1395,7 @@ export interface VDBasicFilter {
 export interface MonitorRuleOptions {
   threshold_fields: { key: string; label: string }[]
   builtin_signals: { key: string; label: string }[]
+  first_board_signals?: { key: string; label: string }[]
   custom_signals: { key: string; label: string }[]
   operators: string[]
   types: { key: string; label: string }[]

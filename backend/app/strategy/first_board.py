@@ -1,0 +1,120 @@
+"""首板前置信号。实时价决定涨停进度，已完成分钟线确认量价。"""
+
+from datetime import datetime, timedelta
+
+import polars as pl
+
+from app.market_time import CN_TZ
+from app.strategy.intraday_features import build_feature_frame
+
+WATCH = "signal_first_board_watch"
+ALERT = "signal_first_board_alert"
+LABELS = {WATCH: "首板前置·提前观察", ALERT: "首板前置·冲板预警"}
+
+
+def uses_first_board(rule: dict) -> bool:
+    return any(c.get("op") == "truth" and c.get("field") in LABELS for c in rule.get("conditions", []) if isinstance(c, dict))
+
+
+def candidates(raw: pl.DataFrame, extra: pl.DataFrame, enriched: pl.DataFrame,
+               prior: pl.DataFrame, now: datetime) -> pl.DataFrame:
+    """使用交易所原始价判断进度和盘中是否曾触板。"""
+    needed = (
+        (raw, {"symbol", "close", "high"}), (extra, {"symbol", "prev_close"}),
+        (enriched, {"symbol", "limit_up_price"}),
+        (prior, {"symbol", "consecutive_limit_ups", "amount"}),
+    )
+    if any(not columns <= set(frame.columns) for frame, columns in needed):
+        return pl.DataFrame()
+    tick = pl.col("quote_ts").cast(pl.Int64, strict=False) if "quote_ts" in raw.columns else pl.lit(None, dtype=pl.Int64)
+    observed = int(now.timestamp() * 1000)
+    return (
+        raw.select("symbol", pl.col("close").alias("raw_price"), pl.col("high").alias("raw_high"), tick.alias("quote_ts"))
+        .join(extra.select("symbol", "prev_close"), on="symbol", how="inner")
+        .join(enriched.select("symbol", "limit_up_price"), on="symbol", how="inner")
+        .join(prior.select("symbol", "consecutive_limit_ups", pl.col("amount").alias("prior_amount")), on="symbol", how="inner")
+        .filter((pl.col("consecutive_limit_ups") == 0) & (pl.col("prior_amount") > 0)
+                & pl.col("prev_close").is_finite() & (pl.col("prev_close") > 0)
+                & pl.col("raw_price").is_finite() & (pl.col("raw_price") <= pl.col("raw_high"))
+                & (pl.col("raw_high") < pl.col("limit_up_price"))
+                & (pl.col("quote_ts").is_null() | pl.col("quote_ts").is_between(observed - 30_000, observed + 5_000)))
+        # 引擎判定列含 0.005 容差，恢复交易所生效价用于显示和计算进度。
+        .with_columns((pl.col("limit_up_price") + 0.005).round(2).alias("limit_price"))
+        .filter(pl.col("limit_price") > pl.col("prev_close"))
+        .with_columns(((pl.col("raw_price") - pl.col("prev_close"))
+                       / (pl.col("limit_price") - pl.col("prev_close"))).alias("progress"))
+        .filter(pl.col("progress").is_between(0.35 - 1e-9, 0.75 + 1e-9))
+    )
+
+
+def sector_strength(picks: pl.DataFrame, quotes: pl.DataFrame, sectors: list[tuple[str, set[str]]]) -> pl.DataFrame:
+    """板块共振取最强一组，至少两只同板块股票上涨 2%，剔除候选本身。"""
+    if picks.is_empty() or "change_pct" not in quotes.columns:
+        return pl.DataFrame()
+    active = set(quotes.filter(pl.col("change_pct").is_finite() & (pl.col("change_pct") >= 0.02))["symbol"])
+    symbols = set(picks["symbol"])
+    best = {}
+    for name, members in sectors:
+        strong = members & active
+        if len(strong) < 2:
+            continue
+        for symbol in members & symbols:
+            peers = len(strong) - (symbol in strong)
+            if peers >= 2:
+                strength = peers / max(1, len(members) - 1)
+                if symbol not in best or strength > best[symbol][0]:
+                    best[symbol] = (strength, name, peers)
+    if not best:
+        return pl.DataFrame()
+    return picks.join(pl.DataFrame([
+        {"symbol": symbol, "strength": value[0], "sector": value[1], "peers": value[2]}
+        for symbol, value in best.items()
+    ]), on="symbol", how="inner")
+
+
+def confirm(picks: pl.DataFrame, minute: pl.DataFrame, now: datetime) -> pl.DataFrame:
+    if picks.is_empty() or minute.is_empty():
+        return pl.DataFrame()
+    wall = now.astimezone(CN_TZ).replace(tzinfo=None)
+    cutoff = wall.replace(second=0, microsecond=0)
+    frame = build_feature_frame(minute, cutoff=cutoff)
+    if frame.is_empty():
+        return pl.DataFrame()
+    features = (
+        frame.filter((pl.col("date") == wall.date()) & ((pl.col("datetime").dt.hour() >= 13) == (wall.hour >= 13)))
+        .with_columns(pl.col("datetime").shift(5).over("symbol").alias("sixth_bar"),
+                      (pl.col("price") / pl.col("price").shift(3).over("symbol") - 1).alias("acceleration"))
+        .unique("symbol", keep="last", maintain_order=True)
+        .filter(pl.col("datetime") >= cutoff - timedelta(minutes=2))
+    )
+    # 分钟收盘是复权口径，金额/成交量的分时均价是原始价口径。
+    return (
+        picks.join(features.select("symbol", "datetime", "vwap", "vol_ratio_3m_today", "sixth_bar", "acceleration"),
+                   on="symbol", how="inner")
+        .filter(pl.col("vwap").is_finite() & (pl.col("vwap") > 0) & (pl.col("raw_price") > pl.col("vwap")))
+        .with_columns(
+            (pl.col("progress") < 0.55 - 1e-9).alias(WATCH),
+            ((pl.col("progress") >= 0.55 - 1e-9)
+             & ((pl.col("datetime") - pl.col("sixth_bar")) == timedelta(minutes=5))
+             & pl.col("vol_ratio_3m_today").is_finite() & (pl.col("vol_ratio_3m_today") >= 1.5)
+             & pl.col("acceleration").is_finite() & (pl.col("acceleration") >= 0.003)).fill_null(False).alias(ALERT),
+        )
+        .filter(pl.col(WATCH) | pl.col(ALERT))
+        .with_columns((
+            35 * (pl.col("strength") / 0.30).clip(0, 1)
+            + 30 * (pl.col("vol_ratio_3m_today") / 3).clip(0, 1)
+            + 25 * (pl.col("acceleration") / 0.02).clip(0, 1)
+            + 10 * (pl.col("prior_amount") / 1e9).clip(0, 1)
+        ).alias("first_board_score"))
+        .sort(["first_board_score", "symbol"], descending=[True, False], nulls_last=True)
+    )
+
+
+def details(row: dict, signal: str, now: datetime) -> str:
+    quote_ts = row["quote_ts"]
+    time = datetime.fromtimestamp(quote_ts / 1000, CN_TZ) if quote_ts is not None else now
+    time_label = "行情" if quote_ts is not None else "扫描"
+    remaining = (row["limit_price"] - row["raw_price"]) / row["raw_price"]
+    return (f"{LABELS[signal]} · 触发价 {row['raw_price']:.2f} · 进度 {row['progress']:.0%}"
+            f" · 距涨停 {remaining:.2%} · {time_label} {time:%H:%M:%S}"
+            f" · {row['sector']}有 {row['peers']} 只同板块股票走强 · 盘口未核验")

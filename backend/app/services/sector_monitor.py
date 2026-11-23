@@ -74,6 +74,13 @@ class SectorMonitorService:
         catalog, _, _ = self._view
         return {kind: [dict(item) for item in catalog[kind]] for kind in catalog}
 
+    def stock_groups(self) -> list[tuple[str, set[str]]]:
+        """实时行业和概念成员，复用板块目录当前快照。"""
+        self._ensure_catalog()
+        catalog, _, members = self._view
+        return [(target["name"], members[target["key"]]) for kind in ("industry", "concept")
+                for target in catalog[kind] if len(members.get(target["key"], ())) >= 3]
+
     def missing_target_keys(self, targets: list[dict]) -> list[str]:
         self._ensure_catalog()
         _, targets_by_key, _ = self._view

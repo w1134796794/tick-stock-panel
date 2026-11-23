@@ -21,6 +21,7 @@ from pathlib import Path
 
 from app.definitions import JsonDefinitionStore
 from app.strategy.custom_signals import ALLOWED_FIELDS
+from app.strategy.first_board import LABELS as FIRST_BOARD_LABELS
 from app.strategy.intraday_signals import uses_intraday_signals
 
 # ── 常量 ────────────────────────────────────────────────
@@ -113,6 +114,12 @@ def validate(rule: dict) -> None:
         raise ValueError("规则 name 不能为空")
     if rule.get("type") not in RULE_TYPES:
         raise ValueError(f"type 必须是 {RULE_TYPES} 之一")
+
+    first_board_fields = [c.get("field") for c in rule.get("conditions", [])
+                          if isinstance(c, dict) and c.get("field") in FIRST_BOARD_LABELS]
+    if first_board_fields and (rule.get("type") != "signal" or rule.get("asset_type", "stock") != "stock"
+                               or rule.get("logic", "and") != "and" or len(first_board_fields) != 1):
+        raise ValueError("首板前置仅用于股票信号监控，每条规则选择一个阶段，多条件须全部满足")
 
     # 指数规则: 仅 signal/price + symbols 作用域 + 不含分时信号
     # (指数无涨跌停/策略/封单语义; 无本地分钟K, 分时信号会静默不触发)

@@ -12,6 +12,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.strategy import monitor_rules
+from app.strategy.first_board import LABELS as FIRST_BOARD_LABELS
+from app.strategy.first_board import uses_first_board
 from app.strategy.intraday_signals import INTRADAY_SIGNAL_LABELS, uses_intraday_signals
 
 logger = logging.getLogger(__name__)
@@ -176,6 +178,7 @@ def get_options(request: Request):
     return {
         "threshold_fields": threshold_fields,
         "builtin_signals": builtin_signals,
+        "first_board_signals": [{"key": key, "label": label} for key, label in FIRST_BOARD_LABELS.items()],
         "custom_signals": custom_sigs,
         "operators": [">", ">=", "<", "<=", "==", "!="],
         "types": [
@@ -246,6 +249,20 @@ def list_rules(request: Request):
     if runtime_warning:
         for rule in intraday_rules:
             rule["runtime_warning"] = runtime_warning
+    from app.services import preferences
+
+    first_board_rules = [rule for rule in rules if uses_first_board(rule) and rule.get("enabled", True)]
+    if first_board_rules:
+        minute_refresh = getattr(request.app.state, "minute_refresh", None)
+        if not preferences.get_minute_refresh_enabled():
+            warning = "首板前置需要在设置 → 实时监控开启全量分钟落盘"
+        elif minute_refresh is None or not minute_refresh.is_healthy():
+            warning = "首板前置正在等待全量分钟落盘更新"
+        else:
+            warning = None
+        if warning:
+            for rule in first_board_rules:
+                rule["runtime_warning"] = warning
     sector_service = getattr(request.app.state, "sector_monitor_service", None)
     if sector_service is not None:
         for rule in rules:

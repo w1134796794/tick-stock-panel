@@ -21,10 +21,12 @@ from typing import Any, Callable
 
 import polars as pl
 
-from app.market_time import cn_today
+from app.market_time import CN_TZ, cn_today
 from app.strategy import config as _strategy_config
 from app.strategy.custom_signals import _OP_BUILDERS  # type: ignore  # 复用运算符构造器
 from app.strategy.custom_signals import signal_names as _custom_signal_names
+from app.strategy.first_board import LABELS as FIRST_BOARD_LABELS
+from app.strategy.first_board import uses_first_board
 from app.strategy.intraday_signals import INTRADAY_SIGNAL_LABELS, uses_intraday_signals
 from app.strategy.monitor_rules import date_rule_in_window
 
@@ -35,6 +37,7 @@ logger = logging.getLogger(__name__)
 # 此处只保留技术指标/行情字段与盘中信号。
 _SIGNAL_CN: dict[str, str] = {
     **INTRADAY_SIGNAL_LABELS,
+    **FIRST_BOARD_LABELS,
     # 涨跌停判定价 (运行时列)
     "limit_up_price": "涨停判定价", "limit_down_price": "跌停判定价",
     # 行情字段
@@ -328,6 +331,8 @@ class MonitorRuleEngine:
         self._rules: dict[str, dict] = {}  # rule_id → rule
         # (rule_id, symbol, event_type) → 上次触发时间戳(秒)。用于 cooldown 去重。
         self._last_fire: dict[tuple[str, str, str], float] = {}
+        self._first_board_day: _dt.date | None = None
+        self._first_board_seen: set[tuple[str, str, str]] = set()
         # date 规则每个交易日只在首个轮询评估一次; 规则集变更时失效重评
         self._date_eval_day: str | None = None
         self._date_eval_rules_version = -1
@@ -1127,13 +1132,22 @@ class MonitorRuleEngine:
         source = rtype
 
         events: list[dict] = []
+        first_board_rows = {}
+        if uses_first_board(rule) and "_first_board_message" in scoped.columns:
+            rows = scoped.select("symbol", "_first_board_message", "_first_board_price", "_first_board_pct")
+            first_board_rows = {row["symbol"]: row for row in rows.drop_nulls("_first_board_message").iter_rows(named=True)}
         for ev_type, sym, name, price, pct, hit_sigs in hit_rows:
+            first_board_signal = next((s for s in hit_sigs if s in FIRST_BOARD_LABELS), None)
+            detail = first_board_rows.get(sym) if first_board_signal else None
             # cooldown 键包含事件类型, 同股不同策略事件互不压制。
             is_batch = sym == "_batch"
             key_symbol = f"_{ev_type}_batch" if is_batch else sym
             key = (rule["id"], key_symbol, ev_type)
             last = self._last_fire.get(key)
-            if last is not None and (now - last) < cooldown:
+            if detail and first_board_signal:
+                if not self._accept_first_board(rule["id"], sym, first_board_signal, now):
+                    continue
+            elif last is not None and (now - last) < cooldown:
                 continue  # 冷却期内, 跳过
             self._last_fire[key] = now
 
@@ -1149,6 +1163,9 @@ class MonitorRuleEngine:
                     conditions=list(rule.get("conditions", [])) if rule.get("type") != "strategy" else None,
                     signals=hit_sigs,
                 )
+                if detail:
+                    price, pct = detail["_first_board_price"], detail["_first_board_pct"]
+                    message = detail["_first_board_message"]
 
             ev = {
                 "ts": int(now * 1000),
@@ -1177,6 +1194,27 @@ class MonitorRuleEngine:
                     logger.warning("alert handler failed: %s", e)
 
         return events
+
+    def _accept_first_board(self, rule_id: str, symbol: str, signal: str, now: float) -> bool:
+        today = _dt.datetime.fromtimestamp(now, CN_TZ).date()
+        if self._first_board_day != today:
+            self._first_board_day = today
+            self._first_board_seen.clear()
+            if self._data_dir is not None:
+                from app.services.alert_store import list_recent
+
+                start_ms = _dt.datetime.combine(today, _dt.time(), tzinfo=CN_TZ).timestamp() * 1000
+                for event in list_recent(self._data_dir, days=1, source="signal"):
+                    if (event.get("ts", 0) >= start_ms and event.get("rule_id") and event.get("symbol")):
+                        self._first_board_seen.update(
+                            (event["rule_id"], event["symbol"], field)
+                            for field in event.get("signals") or [] if field in FIRST_BOARD_LABELS
+                        )
+        key = (rule_id, symbol, signal)
+        if key in self._first_board_seen:
+            return False
+        self._first_board_seen.add(key)
+        return True
 
     @staticmethod
     def _apply_scope(df: pl.DataFrame, rule: dict) -> pl.DataFrame:
@@ -1501,6 +1539,8 @@ class MonitorRuleEngine:
         if not conditions:
             return []
         hit_df = _build_condition_mask(df, conditions, logic)
+        if uses_first_board(rule) and "_first_board_score" in hit_df.columns:
+            hit_df = hit_df.sort(["_first_board_score", "symbol"], descending=[True, False], nulls_last=True)
         results = []
         for row in hit_df.iter_rows(named=True):
             sym = row.get("symbol", "")
