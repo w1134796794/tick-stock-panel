@@ -451,15 +451,15 @@ wheels = [
 
 [[package]]
 name = "eltdx"
-version = "3.3.0"
+version = "3.3.7"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/ce/ed/d28b09bc33829a43169af4ba8929b41da4f71e9fde04caccec7ca48e76a4/eltdx-3.3.0.tar.gz", hash = "sha256:16fad43e518618728a2ac5c0a5d0abf0a3bcce3ccb12daccec55d8fa912d9a9f", size = 1107611, upload-time = "2026-10-21T11:23:18.481Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ce/75/47cb12273c380dfefd37c87c315f61c083e6aa7e0b1f24a523fdf46b5093/eltdx-3.3.7.tar.gz", hash = "sha256:7295131036a1cc14aac5ced4e8f2278b419ca326cd013424768af18319ecdcf2", size = 1560122, upload-time = "2026-11-28T10:42:39.615Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6e/83/24378a1b67320b13061d9742b95494fb8963e4a46b492068378ab034af67/eltdx-3.3.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:566e4db3141a93d4167f67b420436619d017ec645c76842eb321c08f1a455b5b", size = 2162900, upload-time = "2026-10-21T11:23:09.146Z" },
-    { url = "https://files.pythonhosted.org/packages/99/68/3251e0431d3846f4ce9c86991c3587d59c9bb495dd737b9f1a1d1f3f4ce6/eltdx-3.3.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:c28dbe181233e9980d3e844c2cc826cf544c26814e3070f512be45cbd7a1e6a3", size = 2135155, upload-time = "2026-10-21T11:23:11.274Z" },
-    { url = "https://files.pythonhosted.org/packages/03/de/ed43ed429533959af39c4d2ad855f399967c28d163fc751d3f4fb243f72a/eltdx-3.3.0-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:e74a1960903109b532dc31f5699909e888defe4c6a9da7710d77f8a24b20c9c9", size = 2233604, upload-time = "2026-10-21T11:23:12.963Z" },
-    { url = "https://files.pythonhosted.org/packages/51/14/ee551ced93553fd2020c841c8dd6eda0df9ba5807ee365b72be06b258432/eltdx-3.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:39183f191d583b0a53e9ee93750ca660616fc0645612f162f8cb408c79259a3a", size = 2253694, upload-time = "2026-10-21T11:23:15.021Z" },
-    { url = "https://files.pythonhosted.org/packages/09/f4/8ad9490dfe245929d785a0f5c8dce560a89db95707815f51984d8895e6f0/eltdx-3.3.0-cp310-abi3-win_amd64.whl", hash = "sha256:9f92575e3c17f55ac24b796b0c2ebfa88bba7025b07848ab3514f3f6494d6b7f", size = 2068503, upload-time = "2026-10-21T11:23:16.709Z" },
+    { url = "https://files.pythonhosted.org/packages/f5/95/9b915f36e001ce1076e068df3944a618d4b6e33838ea9e7e9f10eda48936/eltdx-3.3.7-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:c43a650cddf845671b6aa3f7507ab156717274ba04cac10b1d9c2588e488a981", size = 2620279, upload-time = "2026-11-28T10:42:31.145Z" },
+    { url = "https://files.pythonhosted.org/packages/64/e2/2e6616ecfc408e7442f3ad2bde675d7777ff06b96d49a9bceea7d7105e69/eltdx-3.3.7-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:90a94e8495cc71395759f062b7638146fd431270f3be7b97c872aa1b43d57727", size = 2592371, upload-time = "2026-11-28T10:42:33.018Z" },
+    { url = "https://files.pythonhosted.org/packages/c3/b0/2776ee306285852c328fec6e07efcecd97ba3e5b28196cd2383fbed390bc/eltdx-3.3.7-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:733f203fd165ab32a9e465c38c243b8afc574d1ec341f3af1ce86cb6a79d471d", size = 2693628, upload-time = "2026-11-28T10:42:34.777Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/93/2bf6cc6d6a1c377ef3ca6334b2bcc13b582fd92189a838ad36e3c189de10/eltdx-3.3.7-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:0f3f2f5e33833c4ba6313cacd4a962d968ab28a88d76ea6ab7a1bee04bbb08c0", size = 2715726, upload-time = "2026-11-28T10:42:36.457Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/2b/8b37669408ca190c4a7f81329edc62781f5c9a7dc1b02f38cd06e6b79f31/eltdx-3.3.7-cp310-abi3-win_amd64.whl", hash = "sha256:63f8c6e508c019e57e74c4e8b8c58d8e9f5eda292744e72f344c22515200820c", size = 2531329, upload-time = "2026-11-28T10:42:38.25Z" },
 ]
 
 [[package]]
@@ -2591,7 +2591,7 @@ legacy-cpu = [
 requires-dist = [
     { name = "apscheduler", specifier = ">=3.10" },
     { name = "duckdb", specifier = ">=1.0" },
-    { name = "eltdx", marker = "extra == 'eltdx'", specifier = "==3.3.0" },
+    { name = "eltdx", marker = "extra == 'eltdx'", specifier = "==3.3.7" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "fastexcel", specifier = ">=0.10" },
     { name = "httpx", specifier = ">=0.27" },
