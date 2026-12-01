@@ -89,3 +89,27 @@ def test_feed_monitor_rules_and_restore_dedup_after_restart(tmp_path):
     assert not make_engine().evaluate(evaluated)
     assert not evaluator.inject(enriched, raw, extra, repo, available, sectors, now)[first_board.ALERT].any()
     assert not FirstBoardMonitor().inject(enriched, raw, extra, repo, None, sectors, now)[first_board.ALERT].any()
+
+
+def test_late_pre_limit_alert_without_minute_persistence():
+    start = datetime(2026, 12, 1, 10, 0, 8, tzinfo=CN_TZ)
+    monitor = FirstBoardMonitor()
+    _, _, market, prior = _quotes(start)
+    repo = SimpleNamespace(get_enriched_latest=lambda: (prior, start.date() - timedelta(days=1)))
+    sectors = SimpleNamespace(stock_groups=lambda: [("共振板块", set(market["symbol"]))])
+    for minutes, price, volume in [(0, 10.60, 100), (2, 10.70, 120), (4, 10.83, 150)]:
+        now = start + timedelta(minutes=minutes)
+        raw, extra, enriched, _ = _quotes(now, highs=(10.99, 11.2, 11, 10.6))
+        raw = raw.with_columns(
+            pl.when(pl.col("symbol") == "600001.SH").then(price).otherwise(pl.col("close")).alias("close"),
+            pl.lit(volume).alias("volume"), pl.lit(volume * 100 * 10.40).alias("amount"),
+        )
+        result = monitor.inject(enriched, raw, extra, repo, None, sectors, now)
+        if minutes < 4:
+            assert not result[first_board.ALERT].any()
+    hit = result.filter(pl.col(first_board.ALERT))
+    assert hit["symbol"].to_list() == ["600001.SH"]
+    assert "进度 83%" in hit["_first_board_message"][0]
+    assert "实时快照确认" in hit["_first_board_message"][0]
+    blocked = raw.with_columns(pl.lit(11.0).alias("high"))
+    assert "600001.SH" not in first_board.candidates(blocked, extra, enriched, prior, now)["symbol"].to_list()

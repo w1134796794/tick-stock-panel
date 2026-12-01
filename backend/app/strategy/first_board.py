@@ -1,4 +1,4 @@
-"""首板前置信号。实时价决定涨停进度，已完成分钟线确认量价。"""
+"""首板前置信号。实时价决定涨停进度，分钟线或连续快照确认量价。"""
 
 from datetime import datetime, timedelta
 
@@ -10,6 +10,7 @@ from app.strategy.intraday_features import build_feature_frame
 WATCH = "signal_first_board_watch"
 ALERT = "signal_first_board_alert"
 LABELS = {WATCH: "首板前置·提前观察", ALERT: "首板前置·冲板预警"}
+ALERT_PROGRESS = 0.50 - 1e-9
 
 
 def uses_first_board(rule: dict) -> bool:
@@ -43,7 +44,7 @@ def candidates(raw: pl.DataFrame, extra: pl.DataFrame, enriched: pl.DataFrame,
         .filter(pl.col("limit_price") > pl.col("prev_close"))
         .with_columns(((pl.col("raw_price") - pl.col("prev_close"))
                        / (pl.col("limit_price") - pl.col("prev_close"))).alias("progress"))
-        .filter(pl.col("progress").is_between(0.35 - 1e-9, 0.75 + 1e-9))
+        .filter(pl.col("progress").is_between(0.35 - 1e-9, 0.90 + 1e-9))
     )
 
 
@@ -93,11 +94,11 @@ def confirm(picks: pl.DataFrame, minute: pl.DataFrame, now: datetime) -> pl.Data
                    on="symbol", how="inner")
         .filter(pl.col("vwap").is_finite() & (pl.col("vwap") > 0) & (pl.col("raw_price") > pl.col("vwap")))
         .with_columns(
-            (pl.col("progress") < 0.55 - 1e-9).alias(WATCH),
-            ((pl.col("progress") >= 0.55 - 1e-9)
+            (pl.col("progress") < ALERT_PROGRESS).alias(WATCH),
+            ((pl.col("progress") >= ALERT_PROGRESS)
              & ((pl.col("datetime") - pl.col("sixth_bar")) == timedelta(minutes=5))
-             & pl.col("vol_ratio_3m_today").is_finite() & (pl.col("vol_ratio_3m_today") >= 1.5)
-             & pl.col("acceleration").is_finite() & (pl.col("acceleration") >= 0.003)).fill_null(False).alias(ALERT),
+             & pl.col("vol_ratio_3m_today").is_finite() & (pl.col("vol_ratio_3m_today") >= 1.25)
+             & pl.col("acceleration").is_finite() & (pl.col("acceleration") >= 0.002)).fill_null(False).alias(ALERT),
         )
         .filter(pl.col(WATCH) | pl.col(ALERT))
         .with_columns((
@@ -106,7 +107,34 @@ def confirm(picks: pl.DataFrame, minute: pl.DataFrame, now: datetime) -> pl.Data
             + 25 * (pl.col("acceleration") / 0.02).clip(0, 1)
             + 10 * (pl.col("prior_amount") / 1e9).clip(0, 1)
         ).alias("first_board_score"))
+        .with_columns(pl.lit("分钟K确认").alias("confirmation"))
         .sort(["first_board_score", "symbol"], descending=[True, False], nulls_last=True)
+    )
+
+
+def confirm_snapshots(picks: pl.DataFrame, current: pl.DataFrame,
+                      two_ago: pl.DataFrame, four_ago: pl.DataFrame) -> pl.DataFrame:
+    """从实时累计量额差值确认连续两分钟走强，成交量单位为手。"""
+    if picks.is_empty() or any(frame.is_empty() for frame in (current, two_ago, four_ago)):
+        return pl.DataFrame()
+    return (
+        picks.join(current.select("symbol", "volume", "amount"), on="symbol")
+        .join(two_ago.select("symbol", pl.col("volume").alias("volume_2"), pl.col("close").alias("price_2")), on="symbol")
+        .join(four_ago.select("symbol", pl.col("volume").alias("volume_4")), on="symbol")
+        .filter((pl.col("volume_2") > pl.col("volume_4")) & (pl.col("volume") > pl.col("volume_2"))
+                & (pl.col("price_2") > 0) & (pl.col("amount") > 0)
+                & (pl.col("raw_price") > pl.col("amount") / (pl.col("volume") * 100)))
+        .with_columns(((pl.col("volume") - pl.col("volume_2")) / (pl.col("volume_2") - pl.col("volume_4"))).alias("ratio"),
+                      (pl.col("raw_price") / pl.col("price_2") - 1).alias("acceleration"))
+        .filter(pl.col("ratio").is_finite() & pl.col("acceleration").is_finite())
+        .with_columns((pl.col("progress") < ALERT_PROGRESS).alias(WATCH),
+                      ((pl.col("progress") >= ALERT_PROGRESS) & (pl.col("ratio") >= 1.25)
+                       & (pl.col("acceleration") >= 0.002)).alias(ALERT))
+        .filter(pl.col(WATCH) | pl.col(ALERT))
+        .with_columns((35 * (pl.col("strength") / 0.30).clip(0, 1) + 30 * (pl.col("ratio") / 3).clip(0, 1)
+                       + 25 * (pl.col("acceleration") / 0.02).clip(0, 1)
+                       + 10 * (pl.col("prior_amount") / 1e9).clip(0, 1)).alias("first_board_score"),
+                      pl.lit("实时快照确认").alias("confirmation"))
     )
 
 
@@ -117,4 +145,4 @@ def details(row: dict, signal: str, now: datetime) -> str:
     remaining = (row["limit_price"] - row["raw_price"]) / row["raw_price"]
     return (f"{LABELS[signal]} · 触发价 {row['raw_price']:.2f} · 进度 {row['progress']:.0%}"
             f" · 距涨停 {remaining:.2%} · {time_label} {time:%H:%M:%S}"
-            f" · {row['sector']}有 {row['peers']} 只同板块股票走强 · 盘口未核验")
+            f" · {row['sector']}有 {row['peers']} 只同板块股票走强 · {row['confirmation']} · 盘口未核验")
