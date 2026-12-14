@@ -40,22 +40,22 @@ class FirstBoardMonitor:
         if picks.is_empty():
             return empty
         # 用同一轮已按时间戳剔除停牌旧快照的实时截面，避免昨日行情冒充共振。
-        universe = fresh.select("symbol", "close").join(extra.select("symbol", "prev_close"), on="symbol")
+        columns = ["symbol", "close", "amount"] if "amount" in fresh.columns else ["symbol", "close"]
+        universe = fresh.select(columns).join(extra.select("symbol", "prev_close"), on="symbol")
         universe = universe.filter(pl.col("prev_close") > 0).with_columns(
             (pl.col("close") / pl.col("prev_close") - 1).alias("change_pct")
         )
-        picks = first_board.sector_strength(picks, universe, sectors.stock_groups())
+        two_ago = self._snapshots.get(bucket - timedelta(minutes=2), pl.DataFrame())
+        picks = first_board.sector_strength(picks, universe, sectors.stock_groups(), two_ago)
         if picks.is_empty():
             return empty
         selected = pl.DataFrame()
         if minute_refresh and minute_refresh.is_healthy():
             minute = repo.get_minute_batch(picks["symbol"].to_list(), now.date())
-            selected = first_board.confirm(picks, minute, now)
-        if not selected.is_empty():
-            picks = picks.join(selected.select("symbol"), on="symbol", how="anti")
+            selected, picks = first_board.confirm(picks, minute, now)
         snapshot_picks = first_board.confirm_snapshots(
             picks, self._snapshots.get(bucket, pl.DataFrame()),
-            self._snapshots.get(bucket - timedelta(minutes=2), pl.DataFrame()),
+            two_ago,
             self._snapshots.get(bucket - timedelta(minutes=4), pl.DataFrame()),
         )
         signals = [frame for frame in (selected, snapshot_picks) if not frame.is_empty()]
